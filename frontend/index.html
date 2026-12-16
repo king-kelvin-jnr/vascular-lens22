@@ -3,572 +3,144 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VascularLens • Contactless Hemodynamic & Perfusion Telemetry</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    body { background: #060b14; color: #e2e8f0; font-family: ui-sans-serif, system-ui, sans-serif; }
-    .glass { background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(56, 189, 248, 0.22); backdrop-filter: blur(10px); }
-    .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  </style>
+  <title>VascularLens | POS-rPPG + Welch DSP</title>
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body class="min-h-screen p-4 md:p-6">
-  <div class="max-w-7xl mx-auto space-y-5">
-    <!-- Top Header -->
-    <header class="glass rounded-xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-      <div>
-        <div class="flex items-center gap-2.5">
-          <span class="inline-block w-3 h-3 rounded-full bg-cyan-400 animate-pulse"></span>
-          <h1 class="text-xl md:text-2xl font-extrabold tracking-tight text-white">VascularLens</h1>
-          <span class="text-xs px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 font-semibold">
-            POS-rPPG + Welch DSP
-          </span>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="title-block">
+        <div class="brand-row">
+          <span class="live-dot" id="liveDot"></span>
+          <h1>VascularLens</h1>
+          <span class="pill">POS-rPPG + Welch DSP</span>
         </div>
-        <p class="text-xs md:text-sm text-slate-400 mt-1">
-          Zero-hardware contactless arterial pulse, HRV autonomic tone, respiratory rate &amp; peripheral perfusion triage (no audio/mic).
-        </p>
+        <p class="tagline">Zero-hardware contactless arterial pulse, HRV autonomic tone, nasal airflow & peripheral perfusion triage (no audio/mic).</p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <input id="patientLabel" type="text" value="Triage-01 (Demo)"
-          class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-400" />
-        <button id="startBtn"
-          class="px-4 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm transition">
-          Start Camera Scan
-        </button>
-        <button id="flipBtn"
-          class="px-3 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/40 text-sm font-semibold transition">
-          Flip Camera
-        </button>
-        <button id="resetBtn"
-          class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm border border-slate-700">
-          Recalibrate
-        </button>
+      <div class="action-bar">
+        <input id="subjectInput" type="text" value="Triage-01" class="input-box" />
+        <button id="btnScan" class="btn btn-cyan">Start Camera Scan</button>
+        <button id="btnFlip" class="btn btn-dark">Flip Camera</button>
+        <button id="btnRecal" class="btn btn-dark">Recalibrate</button>
       </div>
     </header>
 
-    <!-- Main Grid -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      <!-- Left: Camera + 468-Landmark Perfusion ROI Mesh -->
-      <div class="lg:col-span-5 glass rounded-xl p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-cyan-300">Multi-ROI Facial Perfusion Lock</span>
-          <span id="triageBadge" class="text-xs font-bold px-2.5 py-0.5 rounded bg-slate-800 text-slate-300">STANDBY</span>
+    <main class="main-grid">
+      <!-- LEFT PANEL: MULTI-ROI OPTICAL + NASAL AIRFLOW LOCK -->
+      <section class="card left-card">
+        <div class="card-head">
+          <span class="head-title cyan-text">MULTI-ROI FACIAL PERFUSION LOCK</span>
+          <span id="lockBadge" class="status-pill">STANDBY</span>
         </div>
 
-        <div class="relative aspect-[4/3] w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-800">
-          <video id="webcam" autoplay playsinline muted class="w-full h-full object-cover scale-x-[-1]"></video>
-          <canvas id="overlay" class="absolute inset-0 w-full h-full pointer-events-none scale-x-[-1]"></canvas>
-          <canvas id="procCanvas" class="hidden"></canvas>
-          <div id="statusBanner"
-            class="absolute bottom-3 left-3 right-3 bg-slate-950/85 border border-slate-700 rounded-lg px-3 py-2 text-xs text-cyan-200 mono">
-            Click "Start Camera Scan" and face steady light.
-          </div>
+        <div class="video-stage">
+          <video id="video" playsinline muted autoplay></video>
+          <canvas id="overlayCanvas"></canvas>
+          <div id="hudBanner" class="hud-banner">Click "Start Camera Scan" to lock Multi-ROI & Nasal Airflow sensor.</div>
         </div>
 
-        <!-- Signal Quality Index -->
-        <div class="space-y-1.5">
-          <div class="flex justify-between text-xs text-slate-400 mono">
+        <div class="meter-block">
+          <div class="meter-row">
             <span>SIGNAL QUALITY INDEX (SQI)</span>
-            <span id="sqiText" class="text-cyan-300 font-bold">0.0%</span>
+            <span id="sqiText" class="cyan-text">0.0%</span>
           </div>
-          <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-            <div id="sqiBar" class="h-full bg-cyan-400 transition-all duration-200" style="width: 0%"></div>
-          </div>
+          <div class="bar-track"><div id="sqiBar" class="bar-fill cyan-fill"></div></div>
         </div>
 
-        <!-- Color-Coded Breath Energy Bar -->
-        <div class="space-y-1.5 pt-1">
-          <div class="flex justify-between items-center text-xs mono">
-            <span class="text-slate-400">BREATH &amp; AIRFLOW ENERGY</span>
-            <div class="flex items-center gap-2">
-              <span id="breathStateBadge" class="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-800 text-slate-300">
-                STANDBY
-              </span>
-              <span id="breathEnergyText" class="text-emerald-300 font-bold">0%</span>
+        <div class="meter-block">
+          <div class="meter-row">
+            <span>BREATH &amp; NASAL AIRFLOW ENERGY</span>
+            <div>
+              <span id="breathBadge" class="mini-pill">STANDBY</span>
+              <span id="breathText" class="green-text">0%</span>
             </div>
           </div>
-          <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
-            <div id="breathEnergyBar" class="h-full bg-emerald-400 transition-all duration-200" style="width: 0%"></div>
+          <div class="bar-track"><div id="breathBar" class="bar-fill green-fill"></div></div>
+        </div>
+
+        <div class="oximeter-row">
+          <label for="refBpm">Reference Oximeter BPM:</label>
+          <input id="refBpm" type="number" placeholder="e.g. 74" class="input-box small-input" />
+          <button id="btnLogTriage" class="btn btn-green">Log Triage</button>
+        </div>
+      </section>
+
+      <!-- RIGHT PANEL: VITALS + WAVEFORM + WELCH PSD + AI PHYSIOLOGY -->
+      <section class="right-col">
+        <div class="vitals-row">
+          <div class="vital-card">
+            <span class="vital-label">HEART RATE</span>
+            <div id="hrVal" class="vital-num">--</div>
+            <span class="vital-sub cyan-text">BPM (Welch Peak)</span>
+          </div>
+          <div class="vital-card">
+            <span class="vital-label">HRV (RMSSD)</span>
+            <div id="hrvVal" class="vital-num">--</div>
+            <span class="vital-sub purple-text">ms (Autonomic)</span>
+          </div>
+          <div class="vital-card">
+            <span class="vital-label">RESP. RATE</span>
+            <div id="respVal" class="vital-num">--</div>
+            <span class="vital-sub amber-text">breaths / min</span>
+          </div>
+          <div class="vital-card">
+            <span class="vital-label">PERFUSION INDEX</span>
+            <div id="piVal" class="vital-num">--</div>
+            <span class="vital-sub green-text">% AC/DC Pulse</span>
           </div>
         </div>
 
-        <!-- Reference Pulse Oximeter Ground-Truth Comparator -->
-        <div class="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
-          <label class="text-xs text-slate-400">Reference Oximeter BPM:</label>
-          <div class="flex items-center gap-2">
-            <input id="refBpm" type="number" placeholder="e.g. 74"
-              class="w-24 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs mono text-white" />
-            <button id="logCheckinBtn"
-              class="px-3 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold">
-              Log Triage
-            </button>
+        <div class="card chart-card">
+          <div class="card-head">
+            <span class="head-title cyan-text">ARTERIAL BLOOD-VOLUME PULSE WAVEFORM (POS FILTERED 0.7–3.5 HZ)</span>
+            <span class="muted-meta">Privacy Mode: Scalar RGB + Nasal Optical Flow Only</span>
           </div>
+          <canvas id="pulseCanvas" width="760" height="150"></canvas>
         </div>
-        <div id="deltaBanner" class="text-xs text-emerald-300 mono hidden"></div>
+
+        <div class="card chart-card">
+          <div class="card-head">
+            <span class="head-title cyan-text">CARDIAC POWER SPECTRAL DENSITY (WELCH PSD)</span>
+            <span class="muted-meta">0.5 Hz – 4.0 Hz (30–240 BPM)</span>
+          </div>
+          <canvas id="psdCanvas" width="760" height="140"></canvas>
+        </div>
+
+        <div class="card ai-card">
+          <div class="card-head">
+            <span class="head-title purple-text">AI PHYSIOLOGICAL &amp; AUTONOMIC TELEMETRY ANALYST</span>
+            <span id="riskBadge" class="status-pill">AWAITING TELEMETRY</span>
+          </div>
+          <p id="aiInsightText" class="ai-text">Awaiting live optical capture to evaluate cardiopulmonary coupling, autonomic HRV balance, and nasal airflow dynamics.</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- BOTTOM PANEL: LIVE REMOTE TRIAGE QUEUE -->
+    <section class="card queue-card">
+      <div class="card-head">
+        <span class="head-title green-text">LIVE REMOTE TRIAGE QUEUE</span>
+        <span class="muted-meta">Auto-prioritized by cardiopulmonary risk</span>
       </div>
-
-      <!-- Right: Vitals HUD + Oscilloscope + FFT Spectrum -->
-      <div class="lg:col-span-7 space-y-5">
-        <!-- 4 Primary Clinical Vitals Cards -->
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div class="glass rounded-xl p-3.5">
-            <div class="text-[11px] uppercase tracking-wider text-slate-400">Heart Rate</div>
-            <div id="bpmVal" class="text-3xl font-extrabold text-white mono mt-1">--</div>
-            <div class="text-xs text-cyan-400 mt-0.5">BPM (Welch Peak)</div>
-          </div>
-          <div class="glass rounded-xl p-3.5">
-            <div class="text-[11px] uppercase tracking-wider text-slate-400">HRV (RMSSD)</div>
-            <div id="rmssdVal" class="text-3xl font-extrabold text-white mono mt-1">--</div>
-            <div class="text-xs text-violet-400 mt-0.5">ms (Autonomic)</div>
-          </div>
-          <div class="glass rounded-xl p-3.5">
-            <div class="text-[11px] uppercase tracking-wider text-slate-400">Resp. Rate</div>
-            <div id="respVal" class="text-3xl font-extrabold text-white mono mt-1">--</div>
-            <div id="respSub" class="text-xs text-amber-400 mt-0.5">breaths / min</div>
-          </div>
-          <div class="glass rounded-xl p-3.5">
-            <div class="text-[11px] uppercase tracking-wider text-slate-400">Perfusion Index</div>
-            <div id="piVal" class="text-3xl font-extrabold text-white mono mt-1">--</div>
-            <div class="text-xs text-emerald-400 mt-0.5">% AC/DC Pulse</div>
-          </div>
-        </div>
-
-        <!-- Arterial Blood-Volume Pulse Oscilloscope -->
-        <div class="glass rounded-xl p-4">
-          <div class="flex justify-between items-center mb-2">
-            <span class="text-xs font-bold uppercase tracking-wider text-cyan-300">
-              Arterial Blood-Volume Pulse Waveform (POS Filtered 0.7–3.5 Hz)
-            </span>
-            <span class="text-[11px] text-slate-400 mono">Privacy Mode: Scalar RGB Only</span>
-          </div>
-          <canvas id="waveCanvas" width="720" height="150" class="w-full h-36 rounded bg-slate-950/90 border border-slate-800"></canvas>
-        </div>
-
-        <!-- Power Spectral Density (FFT) -->
-        <div class="glass rounded-xl p-4">
-          <div class="flex justify-between items-center mb-2">
-            <span class="text-xs font-bold uppercase tracking-wider text-violet-300">
-              Cardiac Power Spectral Density (Welch PSD)
-            </span>
-            <span class="text-[11px] text-slate-400 mono">0.5 Hz – 4.0 Hz (30–240 BPM)</span>
-          </div>
-          <canvas id="fftCanvas" width="720" height="120" class="w-full h-28 rounded bg-slate-950/90 border border-slate-800"></canvas>
-        </div>
-      </div>
-    </div>
-
-    <!-- Multi-Patient Live Triage Queue -->
-    <section class="glass rounded-xl p-4">
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-300">
-          Live Remote Triage Queue
-        </h2>
-        <span class="text-xs text-slate-400">Auto-prioritized by cardiopulmonary risk</span>
-      </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs mono">
-          <thead class="text-slate-400 border-b border-slate-800">
+      <div class="table-wrap">
+        <table>
+          <thead>
             <tr>
-              <th class="py-2 pr-4">Subject</th>
-              <th class="py-2 pr-4">Status</th>
-              <th class="py-2 pr-4">HR (BPM)</th>
-              <th class="py-2 pr-4">RMSSD (ms)</th>
-              <th class="py-2 pr-4">Resp (/m)</th>
-              <th class="py-2 pr-4">Perfusion (%)</th>
-              <th class="py-2 pr-4">SQI</th>
-              <th class="py-2">Ref Delta</th>
+              <th>Subject</th>
+              <th>Status</th>
+              <th>HR (BPM)</th>
+              <th>RMSSD (ms)</th>
+              <th>Resp (/m)</th>
+              <th>Perfusion (%)</th>
+              <th>SQI</th>
+              <th>Ref Delta</th>
             </tr>
           </thead>
-          <tbody id="triageBody" class="divide-y divide-slate-800/80 text-slate-200">
-            <tr><td colspan="8" class="py-3 text-slate-500">No active scans recorded yet.</td></tr>
-          </tbody>
+          <tbody id="triageBody"></tbody>
         </table>
       </div>
     </section>
   </div>
-
-  <script type="module">
-    import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
-
-    const video = document.getElementById("webcam");
-    const overlay = document.getElementById("overlay");
-    const oCtx = overlay.getContext("2d");
-    const procCanvas = document.getElementById("procCanvas");
-    const pCtx = procCanvas.getContext("2d", { willReadFrequently: true });
-
-    const waveCanvas = document.getElementById("waveCanvas");
-    const wCtx = waveCanvas.getContext("2d");
-    const fftCanvas = document.getElementById("fftCanvas");
-    const fCtx = fftCanvas.getContext("2d");
-
-    const SUB_ROIS = [
-      [10, 338, 297, 332, 284, 251, 301, 298, 333, 299, 337, 151, 108, 69, 104, 68, 71, 21, 54, 103, 67, 109],
-      [117, 118, 119, 120, 121, 128, 245, 193, 55, 65, 52, 53, 46, 124, 35, 111],
-      [346, 347, 348, 349, 350, 357, 465, 417, 285, 295, 282, 283, 276, 353, 265, 340],
-    ];
-
-    let faceLandmarker = null;
-    let ws = null;
-    let running = false;
-    let facingMode = "user";
-    let prevNose = null;
-    let latestVitals = null;
-    let lastValidLandmarks = null;
-    let missedFaceFrames = 0;
-    const MAX_MISSED_FACE_FRAMES = 8;
-    const sessionId = crypto.randomUUID().slice(0, 8);
-
-    async function initMediaPipe() {
-      document.getElementById("statusBanner").textContent = "Loading 468-landmark MediaPipe vision model...";
-      const fileset = await FilesetResolver.forVisionTasks(
-        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-      );
-      faceLandmarker = await FaceLandmarker.createFromOptions(fileset, {
-        baseOptions: {
-          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-          delegate: "GPU",
-        },
-        runningMode: "VIDEO",
-        numFaces: 1,
-      });
-    }
-
-    async function startCameraStream(mode) {
-      if (video.srcObject) {
-        video.srcObject.getTracks().forEach((t) => t.stop());
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: mode }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
-        audio: false,
-      });
-      video.srcObject = stream;
-      await video.play();
-
-      const isFront = mode === "user";
-      video.classList.toggle("scale-x-[-1]", isFront);
-      overlay.classList.toggle("scale-x-[-1]", isFront);
-
-      overlay.width = video.videoWidth || 640;
-      overlay.height = video.videoHeight || 480;
-      procCanvas.width = 320;
-      procCanvas.height = 240;
-    }
-
-    function connectWebSocket() {
-      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-      const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      ws = new WebSocket(`${proto}//${location.host}/ws/telemetry/${sessionId}`);
-      ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        if (msg.type === "vitals") {
-          latestVitals = msg;
-          renderVitals(msg);
-        }
-      };
-    }
-
-    function drawNoseAirflowMarker(landmarks, motion, breathState) {
-      const noseTip = landmarks[1];
-      const noseBase = landmarks[2] || landmarks[1];
-      const nx = noseTip.x * overlay.width;
-      const ny = noseTip.y * overlay.height;
-      const bx = noseBase.x * overlay.width;
-      const by = noseBase.y * overlay.height;
-
-      const isPaused = breathState === "PAUSED";
-      const color = isPaused ? "#f59e0b" : "#34d399";
-      const pulseRadius = Math.min(18, 7 + motion * 600);
-
-      // Airflow zone ring around nose tip/nostrils
-      oCtx.save();
-      oCtx.strokeStyle = color;
-      oCtx.lineWidth = 2;
-      oCtx.beginPath();
-      oCtx.arc(nx, ny, pulseRadius, 0, Math.PI * 2);
-      oCtx.stroke();
-
-      // Center airflow dot
-      oCtx.fillStyle = color;
-      oCtx.beginPath();
-      oCtx.arc(nx, ny, 3.5, 0, Math.PI * 2);
-      oCtx.fill();
-
-      // Subtle nasal bridge vector
-      oCtx.strokeStyle = "rgba(52, 211, 153, 0.55)";
-      oCtx.lineWidth = 1.25;
-      oCtx.beginPath();
-      oCtx.moveTo(bx, by);
-      oCtx.lineTo(nx, ny);
-      oCtx.stroke();
-      oCtx.restore();
-    }
-
-    function extractSkinRGB(landmarks, w, h) {
-      pCtx.drawImage(video, 0, 0, w, h);
-      let sumR = 0, sumG = 0, sumB = 0, count = 0;
-
-      oCtx.clearRect(0, 0, overlay.width, overlay.height);
-      oCtx.strokeStyle = "rgba(56, 189, 248, 0.85)";
-      oCtx.fillStyle = "rgba(56, 189, 248, 0.14)";
-      oCtx.lineWidth = 1.5;
-
-      for (const poly of SUB_ROIS) {
-        let minX = w, minY = h, maxX = 0, maxY = 0;
-        oCtx.beginPath();
-        poly.forEach((idx, i) => {
-          const pt = landmarks[idx];
-          const px = pt.x * w;
-          const py = pt.y * h;
-          const ox = pt.x * overlay.width;
-          const oy = pt.y * overlay.height;
-          if (i === 0) oCtx.moveTo(ox, oy);
-          else oCtx.lineTo(ox, oy);
-          minX = Math.min(minX, px); minY = Math.min(minY, py);
-          maxX = Math.max(maxX, px); maxY = Math.max(maxY, py);
-        });
-        oCtx.closePath();
-        oCtx.fill();
-        oCtx.stroke();
-
-        const x0 = Math.max(0, Math.floor(minX));
-        const y0 = Math.max(0, Math.floor(minY));
-        const bw = Math.min(w - x0, Math.ceil(maxX - minX));
-        const bh = Math.min(h - y0, Math.ceil(maxY - minY));
-        if (bw > 2 && bh > 2) {
-          const img = pCtx.getImageData(x0, y0, bw, bh).data;
-          for (let i = 0; i < img.length; i += 8) {
-            sumR += img[i];
-            sumG += img[i + 1];
-            sumB += img[i + 2];
-            count++;
-          }
-        }
-      }
-
-      if (count === 0) return null;
-      const nose = landmarks[1];
-      let motion = 0;
-      if (prevNose) {
-        motion = Math.hypot(nose.x - prevNose.x, nose.y - prevNose.y);
-      }
-      prevNose = { x: nose.x, y: nose.y };
-
-      drawNoseAirflowMarker(landmarks, motion, latestVitals ? latestVitals.breath_state : "ACTIVE");
-      return { r: sumR / count, g: sumG / count, b: sumB / count, motion };
-    }
-
-    function renderVitals(v) {
-      document.getElementById("statusBanner").textContent = v.status;
-      document.getElementById("sqiText").textContent = `${v.sqi.toFixed(1)}%`;
-      document.getElementById("sqiBar").style.width = `${Math.min(100, v.sqi)}%`;
-
-      // Color-coded Breath Energy Bar & State Badge
-      const energy = typeof v.breath_energy === "number" ? v.breath_energy : 0;
-      const state = v.breath_state || "STANDBY";
-      const energyBar = document.getElementById("breathEnergyBar");
-      const energyText = document.getElementById("breathEnergyText");
-      const stateBadge = document.getElementById("breathStateBadge");
-
-      energyText.textContent = `${Math.round(energy)}%`;
-      energyBar.style.width = `${Math.min(100, Math.max(0, energy))}%`;
-      stateBadge.textContent = state;
-
-      if (state === "ACTIVE") {
-        energyBar.className = "h-full bg-emerald-400 transition-all duration-200";
-        energyText.className = "text-emerald-300 font-bold";
-        stateBadge.className = "px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
-      } else if (state === "PAUSED") {
-        energyBar.className = "h-full bg-amber-400 transition-all duration-200";
-        energyText.className = "text-amber-300 font-bold";
-        stateBadge.className = "px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/25 text-amber-300 border border-amber-500/40";
-      } else {
-        energyBar.className = "h-full bg-cyan-400/70 transition-all duration-200";
-        energyText.className = "text-cyan-300 font-bold";
-        stateBadge.className = "px-2 py-0.5 rounded text-[11px] font-bold bg-slate-800 text-slate-300";
-      }
-
-      const badge = document.getElementById("triageBadge");
-      badge.textContent = v.triage_level;
-      badge.className = "text-xs font-bold px-2.5 py-0.5 rounded " + (
-        v.triage_level === "NORMAL" ? "bg-emerald-500/20 text-emerald-300" :
-        v.triage_level === "BREATH_HOLD" ? "bg-amber-500/25 text-amber-300" :
-        v.triage_level === "ELEVATED" ? "bg-rose-500/25 text-rose-300" :
-        v.triage_level === "WATCH" ? "bg-amber-500/25 text-amber-300" :
-        "bg-cyan-500/20 text-cyan-300"
-      );
-
-      if (v.ready && v.bpm > 0) {
-        document.getElementById("bpmVal").textContent = v.bpm.toFixed(1);
-        document.getElementById("rmssdVal").textContent = v.rmssd_ms > 0 ? v.rmssd_ms.toFixed(0) : "--";
-        document.getElementById("respVal").textContent = Number(v.respiratory_rate).toFixed(1);
-        document.getElementById("respSub").textContent = state === "PAUSED" ? "breath hold (0.0)" : "breaths / min";
-        document.getElementById("piVal").textContent = v.perfusion_index.toFixed(2);
-      } else if (v.calibration_progress >= 1.0) {
-        document.getElementById("bpmVal").textContent = "--";
-        document.getElementById("rmssdVal").textContent = "--";
-      }
-
-      drawWaveform(v.waveform);
-      drawFFT(v.fft_freqs, v.fft_power);
-    }
-
-    function drawWaveform(samples) {
-      const W = waveCanvas.width, H = waveCanvas.height;
-      wCtx.clearRect(0, 0, W, H);
-      wCtx.strokeStyle = "rgba(51, 65, 85, 0.35)";
-      wCtx.beginPath();
-      wCtx.moveTo(0, H / 2); wCtx.lineTo(W, H / 2);
-      wCtx.stroke();
-
-      if (!samples || samples.length < 2) return;
-      wCtx.strokeStyle = "#22d3ee";
-      wCtx.lineWidth = 2.2;
-      wCtx.beginPath();
-      samples.forEach((val, idx) => {
-        const x = (idx / (samples.length - 1)) * W;
-        const y = H / 2 - Math.max(-2.6, Math.min(2.6, val)) * (H * 0.16);
-        if (idx === 0) wCtx.moveTo(x, y);
-        else wCtx.lineTo(x, y);
-      });
-      wCtx.stroke();
-    }
-
-    function drawFFT(freqs, power) {
-      const W = fftCanvas.width, H = fftCanvas.height;
-      fCtx.clearRect(0, 0, W, H);
-      if (!freqs || freqs.length < 2) return;
-
-      fCtx.fillStyle = "rgba(167, 139, 250, 0.25)";
-      fCtx.strokeStyle = "#a78bfa";
-      fCtx.lineWidth = 2;
-      fCtx.beginPath();
-      fCtx.moveTo(0, H);
-      freqs.forEach((f, idx) => {
-        const x = (idx / (freqs.length - 1)) * W;
-        const y = H - power[idx] * (H - 14);
-        fCtx.lineTo(x, y);
-      });
-      fCtx.lineTo(W, H);
-      fCtx.closePath();
-      fCtx.fill();
-      fCtx.stroke();
-    }
-
-    async function processLoop() {
-      if (!running) return;
-      if (video.readyState >= 2 && faceLandmarker) {
-        const nowMs = performance.now();
-        const res = faceLandmarker.detectForVideo(video, nowMs);
-        let activeLandmarks = null;
-
-        if (res.faceLandmarks && res.faceLandmarks.length > 0) {
-          lastValidLandmarks = res.faceLandmarks[0];
-          missedFaceFrames = 0;
-          activeLandmarks = lastValidLandmarks;
-        } else if (lastValidLandmarks && missedFaceFrames < MAX_MISSED_FACE_FRAMES) {
-          missedFaceFrames++;
-          activeLandmarks = lastValidLandmarks;
-        }
-
-        if (activeLandmarks) {
-          const rgb = extractSkinRGB(activeLandmarks, procCanvas.width, procCanvas.height);
-          if (rgb && ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({
-              t: nowMs / 1000.0,
-              r: rgb.r,
-              g: rgb.g,
-              b: rgb.b,
-              motion: rgb.motion,
-              patient_label: document.getElementById("patientLabel").value,
-            }));
-          }
-        } else {
-          oCtx.clearRect(0, 0, overlay.width, overlay.height);
-          document.getElementById("statusBanner").textContent = "No face detected — center face in frame.";
-        }
-      }
-      requestAnimationFrame(processLoop);
-    }
-
-    async function refreshTriageTable() {
-      try {
-        const res = await fetch("/api/triage");
-        const data = await res.json();
-        const tbody = document.getElementById("triageBody");
-        if (!data.sessions || data.sessions.length === 0) return;
-        tbody.innerHTML = data.sessions.map((s) => `
-          <tr>
-            <td class="py-2 pr-4 font-bold text-white">${s.patient_label}</td>
-            <td class="py-2 pr-4 text-cyan-300">${s.triage_level}</td>
-            <td class="py-2 pr-4">${s.bpm.toFixed(1)}</td>
-            <td class="py-2 pr-4">${s.rmssd_ms.toFixed(0)}</td>
-            <td class="py-2 pr-4">${s.respiratory_rate.toFixed(1)}</td>
-            <td class="py-2 pr-4">${s.perfusion_index.toFixed(2)}%</td>
-            <td class="py-2 pr-4">${s.sqi.toFixed(0)}%</td>
-            <td class="py-2 text-emerald-300">${s.error_delta_bpm !== null ? (s.error_delta_bpm >= 0 ? "+" : "") + s.error_delta_bpm + " BPM" : "—"}</td>
-          </tr>
-        `).join("");
-      } catch (_) {}
-    }
-
-    document.getElementById("startBtn").addEventListener("click", async () => {
-      if (running) return;
-      if (!faceLandmarker) await initMediaPipe();
-      await startCameraStream(facingMode);
-      prevNose = null;
-      connectWebSocket();
-      running = true;
-      processLoop();
-      setInterval(refreshTriageTable, 2500);
-    });
-
-    document.getElementById("flipBtn").addEventListener("click", async () => {
-      facingMode = facingMode === "user" ? "environment" : "user";
-      prevNose = null;
-      if (!faceLandmarker) await initMediaPipe();
-      await startCameraStream(facingMode);
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "reset" }));
-      }
-      if (!running) {
-        connectWebSocket();
-        running = true;
-        processLoop();
-      }
-    });
-
-    document.getElementById("resetBtn").addEventListener("click", () => {
-      prevNose = null;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "reset" }));
-      }
-    });
-
-    document.getElementById("logCheckinBtn").addEventListener("click", async () => {
-      if (!latestVitals || latestVitals.bpm <= 0) return;
-      const refVal = parseFloat(document.getElementById("refBpm").value);
-      const res = await fetch("/api/triage/checkin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          patient_label: document.getElementById("patientLabel").value,
-          bpm: latestVitals.bpm,
-          rmssd_ms: latestVitals.rmssd_ms,
-          respiratory_rate: latestVitals.respiratory_rate,
-          perfusion_index: latestVitals.perfusion_index,
-          sqi: latestVitals.sqi,
-          triage_level: latestVitals.triage_level,
-          reference_bpm: isNaN(refVal) ? null : refVal,
-        }),
-      });
-      const out = await res.json();
-      if (out.entry && out.entry.error_delta_bpm !== null) {
-        const banner = document.getElementById("deltaBanner");
-        banner.classList.remove("hidden");
-        banner.textContent = `Validated vs. Oximeter: ${out.entry.error_delta_bpm >= 0 ? "+" : ""}${out.entry.error_delta_bpm} BPM delta`;
-      }
-      refreshTriageTable();
-    });
-  </script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
