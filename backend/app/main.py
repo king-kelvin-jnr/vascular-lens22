@@ -15,7 +15,7 @@ from scipy.signal import butter, filtfilt, welch
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 
-app = FastAPI(title="VascularLens POS-rPPG + Welch DSP", version="3.3.0")
+app = FastAPI(title="VascularLens POS-rPPG + Welch DSP", version="3.5.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -74,8 +74,8 @@ async def generate_llm_triage_insight(
     notes = []
 
     if bpm <= 0:
-        risk = "CRITICAL"
-        notes.append("No reliable pulse peak detected; check lighting, camera framing, or subject condition.")
+        risk = "WATCH"
+        notes.append("Weak pulse lock; hold steady in even front lighting.")
     elif bpm > 110:
         risk = "ELEVATED"
         notes.append(f"Elevated heart rate ({bpm:.0f} BPM).")
@@ -94,18 +94,23 @@ async def generate_llm_triage_insight(
             notes.append(f"Low HRV RMSSD ({rmssd:.0f} ms).")
 
     if resp <= 0.0 or breath_energy <= 0.0:
-        risk = "CRITICAL"
-        notes.append("NOT BREATHING: No respiratory rhythm or nasal/thoracic airflow detected (0.0 breaths/min).")
+        if risk == "NORMAL":
+            risk = "WATCH"
+        notes.append(
+            "No measurable optical respiratory motion in frame (standard RGB camera cannot confirm airflow or heat)."
+        )
     elif resp > 22:
         if risk != "CRITICAL":
             risk = "ELEVATED"
-        notes.append(f"Fast breathing ({resp:.1f} breaths/min, {breath_energy:.0f}% airflow energy).")
+        notes.append(f"Fast optical breathing rate ({resp:.1f} breaths/min, {breath_energy:.0f}% motion energy).")
     elif resp < 9:
         if risk == "NORMAL":
             risk = "WATCH"
-        notes.append(f"Slow breathing ({resp:.1f} breaths/min, {breath_energy:.0f}% airflow energy).")
+        notes.append(f"Slow optical breathing rate ({resp:.1f} breaths/min, {breath_energy:.0f}% motion energy).")
     else:
-        notes.append(f"Breathing at {resp:.1f} breaths/min ({breath_phase}, {breath_energy:.0f}% airflow energy).")
+        notes.append(
+            f"Optical respiratory motion at {resp:.1f} breaths/min ({breath_phase}, {breath_energy:.0f}% energy)."
+        )
 
     fallback_text = " ".join(notes)
 
@@ -115,9 +120,10 @@ async def generate_llm_triage_insight(
 
     prompt = (
         "You are a concise physiological telemetry assistant for VascularLens (non-diagnostic screening). "
-        "Note that breathing/airflow is estimated optically from differential nasal/chest motion (not an LWIR thermal sensor). "
+        "Note truthfully that breathing/airflow is estimated optically from differential nasal/chest motion "
+        "(a standard RGB webcam cannot detect infrared heat or confirm apnea). "
         f"Summarize in 2 crisp sentences: HR={bpm:.1f} BPM, HRV RMSSD={rmssd:.1f} ms, "
-        f"Resp Rate={resp:.1f} breaths/min, Airflow Energy={breath_energy:.0f}% ({breath_phase}), "
+        f"Resp Rate={resp:.1f} breaths/min, Motion Energy={breath_energy:.0f}% ({breath_phase}), "
         f"Perfusion Index={pi:.2f}%, SQI={sqi:.0f}%."
     )
     try:
@@ -174,12 +180,12 @@ async def analyze_telemetry(batch: TelemetryBatch):
         mean_noise = float(np.mean(np.delete(c_psd, peak_idx))) + 1e-12
         prominence = peak_pow / mean_noise
 
-        if prominence < 2.2:
+        if prominence < 1.65:
             bpm = 0.0
-            sqi_pct = round(float(np.clip(prominence * 10.0, 5.0, 24.0)), 1)
+            sqi_pct = round(float(np.clip(prominence * 12.0, 5.0, 28.0)), 1)
         else:
             bpm = round(float(c_freqs[peak_idx]) * 60.0, 1)
-            sqi_pct = round(float(np.clip(prominence * 12.5, 32.0, 99.0)), 1)
+            sqi_pct = round(float(np.clip(prominence * 16.0, 32.0, 99.0)), 1)
     else:
         bpm = 0.0
         sqi_pct = 0.0
@@ -197,8 +203,7 @@ async def analyze_telemetry(batch: TelemetryBatch):
     else:
         hrv_rmssd_ms = 0.0
 
-    # 4. Respiratory / Breath-Hold Detection (0.12 - 0.50 Hz => 7.2 - 30 breaths/min)
-    # Uses recent ~3.5s window so holding breath transitions cleanly without lingering stale motion.
+    # 4. Calibrated Optical Respiratory Motion Detection (0.12 - 0.50 Hz => 7.2 - 30 breaths/min)
     win_len = max(25, min(len(nasal), int(fs * 3.5)))
     nasal_win = nasal[-win_len:]
     ts_win = ts[-win_len:]
@@ -223,17 +228,16 @@ async def analyze_telemetry(batch: TelemetryBatch):
         r_bg = float(np.mean(np.delete(sub_psd, r_idx))) + 1e-12 if len(sub_psd) > 1 else 1e-12
         resp_peak_ratio = r_peak_pow / r_bg
 
-    # Apnea / breath-hold gate: requires meaningful band-filtered motion AND spectral rhythm
-    is_breathing = (resp_band_std >= 0.045) and (raw_std >= 0.06) and (resp_peak_ratio >= 2.0)
+    is_breathing = (resp_band_std >= 0.0018) and (raw_std >= 0.0025) and (resp_peak_ratio >= 1.35)
 
     if not is_breathing:
         resp_rate = 0.0
         breath_energy_pct = 0.0
-        breath_phase = "NOT BREATHING"
+        breath_phase = "NO MOTION / HOLD"
     else:
         resp_rate = round(float(sub_freqs[r_idx]) * 60.0, 1)
         breath_energy_pct = round(
-            float(np.clip(((resp_band_std - 0.045) * 320.0) + ((resp_peak_ratio - 2.0) * 8.0), 12.0, 98.0)),
+            float(np.clip(((resp_band_std - 0.0018) * 9000.0) + ((resp_peak_ratio - 1.35) * 14.0), 12.0, 98.0)),
             0,
         )
         slope = float(resp_band_sig[-1] - resp_band_sig[-max(2, int(fs_w * 0.25))])
